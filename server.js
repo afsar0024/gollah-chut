@@ -70,7 +70,7 @@ new WebSocketServer({ server }).on('connection', ws => {
   });
 });
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Host: open http://localhost:${PORT}`);
+  console.log(`Host: open http://gollah-chut.onrender.com:${PORT}`);
   Object.values(os.networkInterfaces()).flat()
     .filter(n => n.family === 'IPv4' && !n.internal)
     .forEach(n => console.log(`Other players: open http://${n.address}:${PORT}`));
