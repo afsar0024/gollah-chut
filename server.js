@@ -1,7 +1,7 @@
-// Serves the game on your Wi-Fi and relays messages between host and guest
-const http = require('http'), fs = require('fs'), path = require('path'), os = require('os');
+// Serves the game and relays messages between the host and the other players
+const http = require('http'), fs = require('fs'), path = require('path');
 const { WebSocketServer } = require('ws');
-const root = __dirname, PORT = 8000;
+const root = __dirname, PORT = process.env.PORT || 8000;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.glb': 'model/gltf-binary' };
 const server = http.createServer((req, res) => {
   let rel = req.url.split('?')[0];
@@ -67,14 +67,10 @@ new WebSocketServer({ server }).on('connection', ws => {
     for (const s in lobby.seats) if (lobby.seats[s].startsWith(id + ':')) delete lobby.seats[s];
     if (lobby.host === id) { lobby.host = clients.keys().next().value || null; lobby.playing = false; }
     share();
-  
   });
 });
-setInterval(() => clients.forEach(ws => ws.ping()), 25000);   //
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Host: open http://gollah-chut.onrender.com/:${PORT}`);
-  Object.values(os.networkInterfaces()).flat()
-    .filter(n => n.family === 'IPv4' && !n.internal)
-    .forEach(n => console.log(`Other players: open http://${n.address}:${PORT}`));
-});
+// Keeps quiet connections open
+setInterval(() => clients.forEach(ws => ws.ping()), 25000);
+
+server.listen(PORT, '0.0.0.0', () => console.log(`Running on port ${PORT}`));
