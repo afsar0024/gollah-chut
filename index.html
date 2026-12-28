@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="screen-orientation" content="landscape">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Gollachut 3D (গোল্লাছুট) — Dusk village</title>
+<link rel="stylesheet" href="./style.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+  <!-- Full-viewport 3D canvas -->
+  <canvas id="game-canvas" aria-label="Gollachut 3D field"></canvas>
+
+  <!-- Screen-space floating player markers (Gorla / You / Safety countdown) -->
+  <div id="markers" aria-hidden="true"></div>
+
+  <!-- Top HUD bar (visible during match) -->
+  <header id="hud" class="hidden">
+    <div class="team-hud red" id="hud-red">
+      <div class="team-hud-top">
+        <span class="dot red"></span>
+        <span class="name">Padma</span>
+        <span class="dist" id="dist-0">3.0 / 40 m</span>
+      </div>
+      <div class="bar"><div class="fill red" id="bar-0"></div></div>
+    </div>
+
+    <div class="center-hud">
+      <div class="round-pill" id="round-info">Round 1</div>
+      <div class="timer-pill" id="timer-info">30s</div>
+      <div class="toolbar">
+        <button id="btn-settings" type="button" class="chip" title="Controls settings">⚙ Controls</button>
+        <button id="btn-quality" type="button" class="chip" title="Toggle graphics quality">Quality: High</button>
+        <button id="btn-pause" type="button" class="chip">Pause</button>
+        <button id="btn-restart" type="button" class="chip">Restart</button>
+      </div>
+    </div>
+
+    <div class="team-hud blue" id="hud-blue">
+      <div class="team-hud-top">
+        <span class="dist" id="dist-1">3.0 / 40 m</span>
+        <span class="name">Meghna</span>
+        <span class="dot blue"></span>
+      </div>
+      <div class="bar"><div class="fill blue" id="bar-1"></div></div>
+    </div>
+  </header>
+
+  <!-- Long-jump power HUD -->
+  <section id="jump-hud" class="hidden" aria-live="polite">
+    <div class="jump-title" id="jump-title">Jump 1 of 3</div>
+    <div class="jump-sub" id="jump-sub">Total: 0.00 m</div>
+    <div class="power-track">
+      <div class="power-zone"></div>
+      <div class="power-fill" id="power-fill"></div>
+      <div class="power-needle" id="power-needle"></div>
+    </div>
+    <div class="jump-hint" id="jump-hint">Press Space / Enter or tap JUMP near the gold peak</div>
+  </section>
+
+  <!-- Touch controls (shown on touch devices during run/jump; floating joysticks follow the thumb) -->
+  <div id="touch-ui" class="hidden" aria-hidden="false">
+    <div class="touch-pad" id="touch-pad-p1" data-player="0">
+      <div class="joy-float idle" id="joy-p1">
+        <div class="joy-base">
+          <div class="joy-stick"></div>
+        </div>
+        <span class="joy-label">P1</span>
+      </div>
+    </div>
+    <div class="touch-pad hidden" id="touch-pad-p2" data-player="1">
+      <div class="joy-float idle" id="joy-p2">
+        <div class="joy-base">
+          <div class="joy-stick"></div>
+        </div>
+        <span class="joy-label">P2</span>
+      </div>
+    </div>
+    <button id="btn-touch-jump" type="button" class="touch-jump hidden">JUMP</button>
+  </div>
+
+  <!-- Control settings overlay -->
+  <div id="settings-overlay" class="overlay hidden">
+    <div class="card compact">
+      <h2>Control Settings</h2>
+      <p class="sub">Adjust movement feel, turning, and camera glide.</p>
+      <div class="slider-group">
+        <label class="slider-row" for="opt-joy-sens">
+          <span>Joystick sensitivity</span>
+          <strong id="val-joy-sens">1.00×</strong>
+        </label>
+        <input id="opt-joy-sens" type="range" min="0.5" max="2.0" step="0.05" value="1.0">
+      </div>
+      <div class="slider-group">
+        <label class="slider-row" for="opt-turn-speed">
+          <span>Turning speed</span>
+          <strong id="val-turn-speed">12 rad/s</strong>
+        </label>
+        <input id="opt-turn-speed" type="range" min="4" max="24" step="1" value="12">
+      </div>
+      <div class="slider-group">
+        <label class="slider-row" for="opt-cam-smooth">
+          <span>Camera smoothness</span>
+          <strong id="val-cam-smooth">6 / 10</strong>
+        </label>
+        <input id="opt-cam-smooth" type="range" min="1" max="10" step="1" value="6">
+        <div class="slider-hints"><span>Snappy</span><span>Very smooth</span></div>
+      </div>
+      <div class="btn-row">
+        <button id="btn-settings-reset" type="button">Reset</button>
+        <button id="btn-settings-close" type="button" class="primary">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pause overlay -->
+  <div id="pause-overlay" class="overlay hidden">
+    <div class="card compact">
+      <h2>Paused</h2>
+      <p class="sub">Game timer and players are frozen.</p>
+      <div class="btn-row">
+        <button id="btn-pause-settings" type="button">Controls</button>
+        <button id="btn-resume" type="button" class="primary">Resume</button>
+        <button id="btn-pause-restart" type="button">Restart</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main menu / round result / victory modal overlay -->
+  <div id="modal" class="overlay">
+    <div class="card" id="modal-card"></div>
+  </div>
+
+  <!-- Phone portrait rotate-screen prompt -->
+  <div id="rotate-lock" role="dialog" aria-live="polite">
+    <svg viewBox="0 0 64 64" fill="none" stroke="#ffe49e" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="19" y="8" width="26" height="48" rx="4"/>
+      <circle cx="32" cy="49" r="2" fill="#ffe49e"/>
+      <path d="M51 22c5 6 5 14 0 20"/>
+      <path d="M51 42h-6v-6"/>
+    </svg>
+    <h2>Rotate your phone</h2>
+    <p>Please turn your phone sideways to play Gollachut 3D in landscape mode.</p>
+    <p class="bn">অনুগ্রহ করে ফোনটি আড়াআড়িভাবে (Landscape) ঘোরান।</p>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

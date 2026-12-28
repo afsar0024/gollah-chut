@@ -1,0 +1,77 @@
+// Serves the game on your Wi-Fi and relays messages between host and guest
+const http = require('http'), fs = require('fs'), path = require('path'), os = require('os');
+const { WebSocketServer } = require('ws');
+const root = __dirname, PORT = 8000;
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.glb': 'model/gltf-binary' };
+const server = http.createServer((req, res) => {
+  let rel = req.url.split('?')[0];
+  if (rel === '/') rel = '/index.html';
+  const file = path.join(root, path.normalize(rel));
+  if (!file.startsWith(root + path.sep)) return res.writeHead(403).end();
+  fs.readFile(file, (err, data) => {
+    if (err) return res.writeHead(404).end('Not found');
+    res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' }).end(data);
+  });
+});
+const clients = new Map(); // id -> socket
+const lobby = { host: null, n: 5, gor: [0, 0], seats: {}, names: {}, playing: false };
+let nextId = 1;
+const send = (ws, msg) => ws && ws.readyState === 1 && ws.send(JSON.stringify(msg));
+const share = () => clients.forEach(ws => send(ws, { type: 'lobby', lobby }));
+new WebSocketServer({ server }).on('connection', ws => {
+  const id = String(nextId++);
+  clients.set(id, ws);
+  lobby.names[id] = 'Player ' + id;
+  lobby.host = lobby.host || id;
+  send(ws, { type: 'you', id });
+  share();
+  ws.on('message', data => {
+    let m;
+    try { m = JSON.parse(data); } catch { return; }
+    if (!m) return;
+    const isHost = id === lobby.host;
+    if (m.type === 'state') {
+      if (isHost) clients.forEach(c => c !== ws && send(c, m));
+    } else if (m.type === 'move' || m.type === 'jump') {
+      send(clients.get(lobby.host), { ...m, from: id });
+    } else if (m.type === 'playing' && isHost) {
+      lobby.playing = !!m.on; share();
+    } else if (m.type === 'name') {
+      lobby.names[id] = String(m.name).replace(/[<>&"']/g, '').trim().slice(0, 12) || 'Player ' + id;
+      share();
+    } else if (!lobby.playing) {
+      const [t, i] = String(m.seat).split('-').map(Number);
+      const valid = (t === 0 || t === 1) && Number.isInteger(i) && i >= 0 && i < lobby.n;
+      const key = `${t}-${i}`;
+      if (m.type === 'seat' && valid) {
+        const me = `${id}:${m.k ? 1 : 0}`, owner = lobby.seats[key];
+        if (owner === me) delete lobby.seats[key];
+        else if (!owner) {
+          for (const s in lobby.seats) if (lobby.seats[s] === me) delete lobby.seats[s];
+          lobby.seats[key] = me;
+        }
+      } else if (m.type === 'gorla' && valid) {
+        const onTeam = Object.entries(lobby.seats).some(([s, c]) => s[0] == t && c.startsWith(id + ':'));
+        if (onTeam || isHost) lobby.gor[t] = i;
+      } else if (m.type === 'size' && isHost && (m.n === 5 || m.n === 6)) {
+        lobby.n = m.n;
+        for (const s in lobby.seats) if (+s.split('-')[1] >= m.n) delete lobby.seats[s];
+        lobby.gor = lobby.gor.map(g => Math.min(g, m.n - 1));
+      }
+      share();
+    }
+  });
+  ws.on('close', () => {
+    clients.delete(id);
+    delete lobby.names[id];
+    for (const s in lobby.seats) if (lobby.seats[s].startsWith(id + ':')) delete lobby.seats[s];
+    if (lobby.host === id) { lobby.host = clients.keys().next().value || null; lobby.playing = false; }
+    share();
+  });
+});
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`Host: open http://localhost:${PORT}`);
+  Object.values(os.networkInterfaces()).flat()
+    .filter(n => n.family === 'IPv4' && !n.internal)
+    .forEach(n => console.log(`Other players: open http://${n.address}:${PORT}`));
+});
