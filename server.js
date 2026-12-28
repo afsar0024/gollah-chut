@@ -67,10 +67,13 @@ new WebSocketServer({ server }).on('connection', ws => {
     for (const s in lobby.seats) if (lobby.seats[s].startsWith(id + ':')) delete lobby.seats[s];
     if (lobby.host === id) { lobby.host = clients.keys().next().value || null; lobby.playing = false; }
     share();
+  
   });
 });
+setInterval(() => clients.forEach(ws => ws.ping()), 25000);   //
+
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Host: open http://gollah-chut.onrender.com:${PORT}`);
+  console.log(`Host: open http://gollah-chut.onrender.com/:${PORT}`);
   Object.values(os.networkInterfaces()).flat()
     .filter(n => n.family === 'IPv4' && !n.internal)
     .forEach(n => console.log(`Other players: open http://${n.address}:${PORT}`));
