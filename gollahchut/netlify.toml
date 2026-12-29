@@ -1,0 +1,16 @@
+# Routes /src/*.js requests cleanly if files are deployed flat at repo root
+[[redirects]]
+  from = "/src/*"
+  to = "/:splat"
+  status = 200
+  force = false
+
+[[headers]]
+  for = "/*.js"
+  [headers.values]
+    Content-Type = "text/javascript; charset=utf-8"
+
+[[headers]]
+  for = "/src/*.js"
+  [headers.values]
+    Content-Type = "text/javascript; charset=utf-8"

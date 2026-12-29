@@ -52,7 +52,7 @@ export function renderLobby(card, net, show, { moodId = 'dusk', onMood, onLocalM
     </div>
     <div class="row" aria-label="Lighting mood">${moodChips}</div>
     <div class="seats">${TEAMS.map((tm, t) => team(t, tm)).join('')}</div>
-    <p class="sub">${Object.keys(L.names).length} device(s) connected · Live dusk village shading</p>
+    <p class="sub">${Object.keys(L.names).length} device(s) connected · Server: <b>${escapeHtml((net.url || '').replace(/^wss?:\/\//, ''))}</b></p>
     <div class="btn-row">
       ${net.isHost ? '<button id="go" type="button" class="primary">Start match</button>' : '<span class="sub" style="margin:6px">Waiting for the host to start...</span>'}
       <button id="btn-lobby-local" type="button" class="secondary">Solo / Local 2P</button>
