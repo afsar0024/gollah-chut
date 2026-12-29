@@ -165,27 +165,46 @@ const actors = createActors(scene, markersEl, {
 });
 const scenery = createScenery(scene, renderer, initialMood);
 
-// --- Post-processing filmic color grading pipeline ---
-const renderTarget = new THREE.WebGLRenderTarget(
-  Math.max(1, innerWidth),
-  Math.max(1, innerHeight),
-  { type: THREE.HalfFloatType }
-);
-const composer = new EffectComposer(renderer, renderTarget);
-const renderPass = new RenderPass(scene, camCtrl.camera);
-const bloomPass = new UnrealBloomPass(
-  new THREE.Vector2(Math.max(1, Math.floor(innerWidth / 2)), Math.max(1, Math.floor(innerHeight / 2))),
-  initialMood.bloomStrength,
-  initialMood.bloomRadius,
-  initialMood.bloomThreshold
-);
-const outputPass = new OutputPass();
-const gradePass = new ShaderPass(ColorGradeShader);
+// --- Post-processing filmic color grading pipeline (lazy & safe fallback for all phones!) ---
+let composer = null;
+let bloomPass = null;
+let gradePass = null;
+let postProcessingFailed = false;
 
-composer.addPass(renderPass);
-composer.addPass(bloomPass);
-composer.addPass(outputPass);
-composer.addPass(gradePass);
+function ensureComposer() {
+  if (composer || postProcessingFailed) return composer;
+  try {
+    const renderTarget = new THREE.WebGLRenderTarget(
+      Math.max(1, innerWidth),
+      Math.max(1, innerHeight),
+      { type: THREE.HalfFloatType }
+    );
+    const c = new EffectComposer(renderer, renderTarget);
+    const rp = new RenderPass(scene, camCtrl.camera);
+    const bp = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, Math.floor(innerWidth / 2)), Math.max(1, Math.floor(innerHeight / 2))),
+      initialMood.bloomStrength,
+      initialMood.bloomRadius,
+      initialMood.bloomThreshold
+    );
+    const op = new OutputPass();
+    const gp = new ShaderPass(ColorGradeShader);
+    c.addPass(rp);
+    c.addPass(bp);
+    c.addPass(op);
+    c.addPass(gp);
+    composer = c;
+    bloomPass = bp;
+    gradePass = gp;
+    return composer;
+  } catch (_) {
+    postProcessingFailed = true;
+    composer = null;
+    bloomPass = null;
+    gradePass = null;
+    return null;
+  }
+}
 
 // --- Mood & Color Grading application ---
 function moodIcon(id) {
@@ -196,6 +215,8 @@ function syncColorGrade() {
   const m = MOODS[settings.moodId];
   const g = m.grade;
   renderer.toneMappingExposure = m.exposure * settings.exposureMul;
+  if (!bloomPass || !gradePass) return;
+
   bloomPass.enabled = highQuality && settings.bloom;
   bloomPass.strength = m.bloomStrength;
   bloomPass.threshold = m.bloomThreshold;
@@ -268,7 +289,9 @@ let qualityMode = isMobileDevice ? 'cool' : 'high';
 let highQuality = qualityMode === 'high';
 let S = createInitialState();
 let paused = false;
+let pauseReason = '';
 let localMode = false;
+const awayDevices = new Set();
 let simTime = 0;
 let lastFrame = 0;
 let lastRender = 0;
@@ -283,7 +306,8 @@ function applyQuality() {
   const maxDpr = qualityMode === 'high' ? 1.5 : qualityMode === 'balanced' ? 1.2 : 1.0;
   const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
   renderer.setPixelRatio(dpr);
-  composer.setPixelRatio(dpr);
+  if (highQuality) ensureComposer();
+  if (composer) composer.setPixelRatio(dpr);
 
   const mapSize = qualityMode === 'cool' ? 512 : 1024;
   if (sunLight.shadow.mapSize.x !== mapSize) {
@@ -304,9 +328,11 @@ function handleResize() {
   const w = innerWidth;
   const h = Math.max(1, innerHeight);
   renderer.setSize(w, h, false);
-  composer.setSize(w, h);
-  // Half-res bloom cuts GPU fill rate by 4x with identical soft glow
-  bloomPass.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
+  if (composer) composer.setSize(w, h);
+  if (bloomPass) {
+    // Half-res bloom cuts GPU fill rate by 4x with identical soft glow
+    bloomPass.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
+  }
   camCtrl.resize(w, h);
 }
 addEventListener('resize', handleResize);
@@ -380,18 +406,42 @@ const input = createInput({
   }
 });
 
-// --- Wi-Fi multiplayer with graceful offline fallback ---
+// --- Wi-Fi multiplayer with auto-reconnect & graceful offline fallback ---
+function broadcastStateNow() {
+  if (!localMode && net.isHost && S.phase !== 'menu') {
+    net.send({ type: 'state', S, paused, pauseReason });
+  }
+}
+
+function setPausedState(nextPaused, reason = '') {
+  paused = nextPaused;
+  pauseReason = paused ? reason : '';
+  btnPause.textContent = paused ? 'Resume' : 'Pause';
+  const msgEl = pauseOverlayEl.querySelector('.sub');
+  if (msgEl) msgEl.textContent = pauseReason || 'Game timer and players are frozen.';
+  pauseOverlayEl.classList.toggle('hidden', !paused || S.phase === 'menu' || S.phase === 'wait' || S.phase === 'ready');
+  input.clearAll();
+  broadcastStateNow();
+}
+
 const net = createNet({
+  onStatus: status => {
+    if (status === 'reconnecting') showToast('Reconnecting to server...', 2000);
+    else if (status === 'connected' && !localMode) showToast('Connected!', 900);
+  },
   onClose: () => {
     if (localMode) return;
     localMode = true;
     resetMatch();
-    openOfflineMenu('Playing offline (no Wi-Fi server detected).');
+    openOfflineMenu('Playing offline (no server connection).');
   },
   onLobby: L => {
     if (localMode) return;
     const host = net.isHost;
-    for (const id of ['btn-pause', 'btn-restart', 'btn-pause-restart']) $(id).classList.toggle('hidden', !host);
+    // Both devices can Pause/Resume and Cut/Leave an active match; only Main Host starts from lobby
+    for (const id of ['btn-pause', 'btn-restart', 'btn-pause-restart']) $(id).classList.remove('hidden');
+    btnRestart.textContent = host ? 'Lobby' : 'Cut Game';
+    btnPauseRestart.textContent = host ? 'Menu' : 'Cut Game';
     const promoted = host && !wasHost;
     wasHost = host;
     if (host) {
@@ -416,29 +466,74 @@ const net = createNet({
   onMessage: m => {
     if (localMode) return;
     if (m.type === 'move' && net.isHost) {
+      if (awayDevices.has(m.from)) return;
       [0, 1].forEach(k => (remote[`${m.from}:${k}`] = [+m.v?.[k]?.[0] || 0, +m.v?.[k]?.[1] || 0]));
     } else if (m.type === 'jump' && net.isHost) {
+      if (paused || awayDevices.has(m.from)) return;
       const j = jumperOf(S);
       if (j?.startsWith(m.from + ':') && triggerJump(S, j, paused, handleFX)) input.clearAll();
+    } else if (m.type === 'away' && net.isHost) {
+      // Stop a player immediately when their phone locks or switches apps
+      const name = net.lobby?.names?.[m.from] || 'Player';
+      if (m.away) {
+        awayDevices.add(m.from);
+        [0, 1].forEach(k => { remote[`${m.from}:${k}`] = [0, 0]; });
+        if (S.phase === 'run' || S.phase === 'jump') {
+          setPausedState(true, `${name}'s phone locked or switched apps. Tap Resume when ready.`);
+        }
+      } else {
+        awayDevices.delete(m.from);
+        if (paused && awayDevices.size === 0) {
+          showToast(`${name} is back — tap Resume!`, 1800);
+        }
+      }
+    } else if (m.type === 'pause' && net.isHost) {
+      if (S.phase === 'run' || S.phase === 'jump') {
+        const name = net.lobby?.names?.[m.from] || 'Player';
+        const nextP = typeof m.on === 'boolean' ? m.on : !paused;
+        setPausedState(nextP, nextP ? `Paused by ${name}.` : '');
+      }
     } else if (m.type === 'state' && !net.isHost) {
       S = m.S;
       paused = m.paused;
-      const view = `${S.phase}|${S.round}|${paused}|${S.outcome?.type || ''}`;
+      pauseReason = m.pauseReason || '';
+      btnPause.textContent = paused ? 'Resume' : 'Pause';
+      const view = `${S.phase}|${S.round}|${paused}|${pauseReason}|${S.outcome?.type || ''}`;
       if (view === guestView) return;
       guestView = view;
       hudEl.classList.remove('hidden');
+      pauseOverlayEl.classList.add('hidden');
       if ((S.phase === 'run' || S.phase === 'jump') && !paused) return hideModal();
+
       const o = S.outcome;
+      const hostName = net.lobby?.names?.[net.lobby?.host] || 'Main Host';
       const title = paused ? 'Paused'
         : o?.type === 'win' ? `🏆 ${TEAMS[o.team].label} wins!`
         : o?.type === 'pass' ? `${TEAMS[o.team].label} passes!`
         : o?.type === 'jumpDone' ? `Jumped ${(o.total || 0).toFixed(2)} m`
         : o?.type === 'fail' ? `${TEAMS[o.team].label} fails the round`
         : `Round ${S.round}: ${TEAMS[S.att].label} attacks`;
-      const detail = o?.reason ? `${o.reason} ` : '';
-      showModal(`<h2>${title}</h2><p class="sub">${detail}Waiting for the host.</p><div class="btn-row"><button id="btn-guest-local" type="button" class="secondary">Solo / Local 2P</button></div>`);
-      const guestLocalBtn = $('btn-guest-local');
-      if (guestLocalBtn) guestLocalBtn.onclick = () => { localMode = true; resetMatch(); openOfflineMenu(); };
+      const detail = paused
+        ? (pauseReason || 'Game timer and players are frozen.')
+        : (o?.reason ? `${o.reason} Waiting for 👑 ${hostName}.` : `Waiting for 👑 ${hostName}.`);
+      const showStats = o?.type === 'fail' || o?.type === 'jumpDone' || o?.type === 'win';
+
+      showModal(`
+        <h2>${title}</h2>
+        <p class="sub">${detail}</p>
+        ${showStats ? statsHtml() : ''}
+        <div class="btn-row">
+          ${paused ? '<button id="btn-guest-resume" type="button" class="primary">Resume</button>' : ''}
+          <button id="btn-guest-cut" type="button" class="secondary">Cut / Back to Lobby</button>
+          <button id="btn-guest-local" type="button" class="secondary">Solo / Local 2P</button>
+        </div>
+      `);
+      const gResume = $('btn-guest-resume');
+      if (gResume) gResume.onclick = () => { audio.click(); net.send({ type: 'pause', on: false }); };
+      const gCut = $('btn-guest-cut');
+      if (gCut) gCut.onclick = () => { audio.click(); net.send({ type: 'leave' }); };
+      const gLocal = $('btn-guest-local');
+      if (gLocal) gLocal.onclick = () => { localMode = true; resetMatch(); openOfflineMenu(); };
     }
   }
 });
@@ -471,6 +566,8 @@ function hideModal() {
 
 function resetMatch() {
   paused = false;
+  pauseReason = '';
+  awayDevices.clear();
   guestView = '';
   pauseOverlayEl.classList.add('hidden');
   btnPause.textContent = 'Pause';
@@ -563,12 +660,14 @@ function beginRound() {
       <button id="go" type="button" class="primary">Run!</button>
     </div>
   `);
+  broadcastStateNow();
   $('go').onclick = () => {
     audio.whistle(false);
     S.phase = 'run';
     hideModal();
     input.clearAll();
     input.syncTouchUI(localView());
+    broadcastStateNow();
   };
 }
 
@@ -580,7 +679,10 @@ function handleOutcome(ev) {
       <h2>${TEAMS[ev.team].label} fails the round</h2>
       <p class="sub">${ev.reason} Teams swap attack and defense.</p>
       ${statsHtml()}
-      <div class="btn-row"><button id="go" type="button" class="primary">Next round</button></div>
+      <div class="btn-row">
+        <button id="go" type="button" class="primary">Next round</button>
+        <button id="btn-out-cut" type="button" class="secondary">Cut / Back to Lobby</button>
+      </div>
     `);
     $('go').onclick = () => {
       audio.click();
@@ -588,6 +690,9 @@ function handleOutcome(ev) {
       S.round++;
       beginRound();
     };
+    const cutBtn = $('btn-out-cut');
+    if (cutBtn) cutBtn.onclick = () => { audio.click(); openMenu(); };
+    broadcastStateNow();
   } else if (ev.type === 'pass') {
     showModal(`
       <h2>The Gorla is through! ${TEAMS[ev.team].label} passes!</h2>
@@ -599,19 +704,27 @@ function handleOutcome(ev) {
       startJumpPhase(S);
       hideModal();
       input.syncTouchUI(localView());
+      broadcastStateNow();
     };
+    broadcastStateNow();
   } else if (ev.type === 'jumpDone') {
     showModal(`
       <h2>Jumped ${ev.total.toFixed(2)} m</h2>
       <p class="sub">New golla marked at <b>${S.golla[ev.team].toFixed(1)} m</b>. ${TEAMS[ev.team].label} continues attacking.</p>
       ${statsHtml()}
-      <div class="btn-row"><button id="go" type="button" class="primary">Next round</button></div>
+      <div class="btn-row">
+        <button id="go" type="button" class="primary">Next round</button>
+        <button id="btn-out-cut" type="button" class="secondary">Cut / Back to Lobby</button>
+      </div>
     `);
     $('go').onclick = () => {
       audio.click();
       S.round++;
       beginRound();
     };
+    const cutBtn = $('btn-out-cut');
+    if (cutBtn) cutBtn.onclick = () => { audio.click(); openMenu(); };
+    broadcastStateNow();
   } else if (ev.type === 'win') {
     fx.spawnConfetti(RULES.FIELD_LEN - 2, 0, ['#ffe066', '#ff8c52', '#fff6df', '#7ef29d', '#5fa8eb'], 90);
     audio.cheer();
@@ -625,6 +738,7 @@ function handleOutcome(ev) {
       <div class="btn-row"><button id="go" type="button" class="primary">Play again</button></div>
     `);
     $('go').onclick = () => { audio.click(); openMenu(); };
+    broadcastStateNow();
   }
 }
 
@@ -712,17 +826,49 @@ btnFullscreen.onclick = toggleFullscreen;
 
 function togglePause() {
   if (S.phase === 'menu' || S.phase === 'wait' || S.phase === 'ready') return;
-  paused = !paused;
-  btnPause.textContent = paused ? 'Resume' : 'Pause';
-  pauseOverlayEl.classList.toggle('hidden', !paused);
-  btnPause.blur();
-  input.clearAll();
   audio.click();
+  btnPause.blur();
+  if (!isControllerHost()) {
+    net.send({ type: 'pause', on: !paused });
+    return;
+  }
+  setPausedState(!paused, !paused ? 'Game timer and players are frozen.' : '');
+}
+function cutGame() {
+  audio.click();
+  btnRestart.blur();
+  btnPauseRestart.blur();
+  if (!isControllerHost()) {
+    net.send({ type: 'leave' });
+    return;
+  }
+  openMenu();
 }
 btnPause.onclick = togglePause;
 btnResume.onclick = togglePause;
-btnRestart.onclick = () => { audio.click(); btnRestart.blur(); openMenu(); };
-btnPauseRestart.onclick = () => { audio.click(); btnPauseRestart.blur(); openMenu(); };
+btnRestart.onclick = cutGame;
+btnPauseRestart.onclick = cutGame;
+
+// Auto-pause & clear stuck movement when a player's phone locks or switches apps
+function handleVisibilityAway(isAway) {
+  if (isAway) input.clearAll();
+  if (localMode) {
+    if (isAway && (S.phase === 'run' || S.phase === 'jump') && !paused) {
+      setPausedState(true, 'Game paused while phone was locked.');
+    }
+    return;
+  }
+  if (!net.connected) return;
+  if (net.isHost) {
+    if (isAway && (S.phase === 'run' || S.phase === 'jump') && !paused) {
+      setPausedState(true, `${net.lobby?.names?.[net.id] || 'Host'}'s phone locked. Tap Resume when ready.`);
+    }
+  } else {
+    net.send({ type: 'away', away: isAway });
+  }
+}
+document.addEventListener('visibilitychange', () => handleVisibilityAway(document.hidden));
+window.addEventListener('pagehide', () => handleVisibilityAway(true));
 
 // --- Settings overlay (color grading + controls + audio) ---
 function syncMoodPills() {
@@ -793,6 +939,13 @@ $('btn-settings-reset').onclick = () => {
   showToast('Defaults restored', 1200);
 };
 $('btn-settings-close').onclick = closeSettings;
+const skipRotateBtn = $('btn-skip-rotate');
+if (skipRotateBtn) {
+  skipRotateBtn.onclick = () => {
+    const rl = $('rotate-lock');
+    if (rl) rl.style.setProperty('display', 'none', 'important');
+  };
+}
 
 // --- Main loop (pauses when tab/app is hidden & caps Cool mobile mode at ~33 FPS to stop overheating!) ---
 requestAnimationFrame(function frame(now) {
@@ -820,7 +973,7 @@ requestAnimationFrame(function frame(now) {
       input.step(dt);
       stepSimulation(S, dt, getMove, handleOutcome, settings, handleFX);
     }
-    if (send && S.phase !== 'menu') net.send({ type: 'state', S, paused });
+    if (send && S.phase !== 'menu') broadcastStateNow();
   }
 
   const effDt = paused ? 0 : dt;
@@ -839,9 +992,15 @@ requestAnimationFrame(function frame(now) {
   // Skip shadow map re-renders when paused
   renderer.shadowMap.autoUpdate = !paused;
 
-  if (qualityMode === 'high') {
+  if (qualityMode === 'high' && composer && gradePass) {
     gradePass.uniforms.uTime.value = simTime;
-    composer.render();
+    try {
+      composer.render();
+    } catch (_) {
+      postProcessingFailed = true;
+      composer = null;
+      renderer.render(scene, camCtrl.camera);
+    }
   } else {
     renderer.render(scene, camCtrl.camera);
   }
