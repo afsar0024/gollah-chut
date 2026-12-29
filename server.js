@@ -17,6 +17,7 @@ const types = {
 };
 const server = http.createServer((req, res) => {
   let rel = (req.url || '/').split('?')[0];
+  if (rel === '/health') return res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok');
   if (rel === '/') rel = '/index.html';
   const file = path.join(root, path.normalize(rel));
   if (!file.startsWith(root + path.sep)) return res.writeHead(403).end();
@@ -70,7 +71,7 @@ new WebSocketServer({ server }).on('connection', ws => {
         const onTeam = Object.entries(lobby.seats).some(([s, c]) => s[0] == t && c.startsWith(id + ':'));
         if (onTeam || isHost) {
           lobby.gor[t] = i;
-          // Every time a Gorla is selected, automatically change their dress (avoiding other team's current dress)
+          // Rotate to a new dress every time a Gorla is picked, always distinct from the other team
           let nextDress = ((lobby.gorDress[t] ?? 0) + 1) % GORLA_DRESS_COUNT;
           if (nextDress === lobby.gorDress[1 - t]) nextDress = (nextDress + 1) % GORLA_DRESS_COUNT;
           lobby.gorDress[t] = nextDress;
@@ -97,7 +98,8 @@ new WebSocketServer({ server }).on('connection', ws => {
 setInterval(() => clients.forEach(ws => { if (ws.readyState === 1) ws.ping(); }), 25000);
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Gollachut 3D running on gollah-chut.onrender.com:${PORT}`);
+  console.log(`Gollachut 3D listening on http://localhost:${PORT}`);
+  console.log('  Render URL: https://gollah-chut.onrender.com');
   const nets = Object.values(os.networkInterfaces()).flat().filter(n => n && n.family === 'IPv4' && !n.internal);
   nets.forEach(n => console.log(`  Wi-Fi LAN: http://${n.address}:${PORT}`));
 });
