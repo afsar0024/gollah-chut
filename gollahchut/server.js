@@ -37,6 +37,7 @@ const server = http.createServer((req, res) => {
 const clients = new Map(); // id -> socket
 const GORLA_DRESS_COUNT = 6;
 const lobby = { host: null, n: 5, gor: [0, 0], gorDress: [0, 1], seats: {}, names: {}, playing: false };
+let lastState = null; // cached latest host state so joining/reconnecting phones open right into the match
 let nextId = 1;
 const send = (ws, msg) => ws && ws.readyState === 1 && ws.send(JSON.stringify(msg));
 const share = () => clients.forEach(ws => send(ws, { type: 'lobby', lobby }));
@@ -48,6 +49,10 @@ new WebSocketServer({ server }).on('connection', ws => {
   lobby.host = lobby.host || id;
   send(ws, { type: 'you', id });
   share();
+  // If a match is already in progress, immediately send the latest state to the joining phone
+  if (lobby.playing && lastState && id !== lobby.host) {
+    send(ws, lastState);
+  }
 
   ws.on('message', data => {
     let m;
@@ -55,11 +60,19 @@ new WebSocketServer({ server }).on('connection', ws => {
     if (!m) return;
     const isHost = id === lobby.host;
     if (m.type === 'state') {
-      if (isHost) clients.forEach(c => c !== ws && send(c, m));
+      if (isHost) {
+        lastState = m;
+        clients.forEach(c => c !== ws && send(c, m));
+      }
     } else if (m.type === 'move' || m.type === 'jump') {
       send(clients.get(lobby.host), { ...m, from: id });
-    } else if (m.type === 'playing' && isHost) {
-      lobby.playing = !!m.on; share();
+    } else if (m.type === 'playing') {
+      // ONLY the Main Host can start or stop the match
+      if (isHost) {
+        lobby.playing = !!m.on;
+        if (!lobby.playing) lastState = null;
+        share();
+      }
     } else if (m.type === 'name') {
       lobby.names[id] = String(m.name || '').replace(/[<>&"']/g, '').trim().slice(0, 12) || 'Player ' + id;
       share();
@@ -75,14 +88,12 @@ new WebSocketServer({ server }).on('connection', ws => {
           lobby.seats[key] = me;
         }
       } else if (m.type === 'gorla' && valid) {
-        const onTeam = Object.entries(lobby.seats).some(([s, c]) => s[0] == t && c.startsWith(id + ':'));
-        if (onTeam || isHost) {
-          lobby.gor[t] = i;
-          // Rotate to a new dress every time a Gorla is picked, always distinct from the other team
-          let nextDress = ((lobby.gorDress[t] ?? 0) + 1) % GORLA_DRESS_COUNT;
-          if (nextDress === lobby.gorDress[1 - t]) nextDress = (nextDress + 1) % GORLA_DRESS_COUNT;
-          lobby.gorDress[t] = nextDress;
-        }
+        // Any connected player (not only the Main Host) can select a player as Gorla!
+        lobby.gor[t] = i;
+        // Rotate to a new dress every time a Gorla is picked, always distinct from the other team
+        let nextDress = ((lobby.gorDress[t] ?? 0) + 1) % GORLA_DRESS_COUNT;
+        if (nextDress === lobby.gorDress[1 - t]) nextDress = (nextDress + 1) % GORLA_DRESS_COUNT;
+        lobby.gorDress[t] = nextDress;
       } else if (m.type === 'size' && isHost && (m.n === 5 || m.n === 6)) {
         lobby.n = m.n;
         for (const s in lobby.seats) if (+s.split('-')[1] >= m.n) delete lobby.seats[s];
@@ -96,7 +107,11 @@ new WebSocketServer({ server }).on('connection', ws => {
     clients.delete(id);
     delete lobby.names[id];
     for (const s in lobby.seats) if (lobby.seats[s].startsWith(id + ':')) delete lobby.seats[s];
-    if (lobby.host === id) { lobby.host = clients.keys().next().value || null; lobby.playing = false; }
+    if (lobby.host === id) {
+      lobby.host = clients.keys().next().value || null;
+      lobby.playing = false;
+      lastState = null;
+    }
     share();
   });
 });

@@ -622,9 +622,14 @@ button.chip.gorla{border-color:var(--gold-hi);color:var(--gold-hi)}
   .key-hints{display:none}
 }
 @media(max-height:480px){
-  .card{padding:11px 14px}
-  .card h1{font-size:19px}
-  .sub{font-size:12px;margin:2px auto 6px}
+  .card{padding:9px 12px}
+  .card h1{font-size:17px}
+  .sub{font-size:11.5px;margin:2px auto 4px}
+  .row{margin:4px 0;gap:4px 8px}
+  .seats{gap:6px;margin:4px 0}
+  .seat-col{padding:6px;gap:3px}
+  .seat button{min-height:26px;padding:3px 6px;font-size:11px}
+  .btn-row{margin-top:6px}
   .joy-float{width:96px;height:96px}
   .joy-base{width:88px;height:88px}
   .joy-stick{width:36px;height:36px}

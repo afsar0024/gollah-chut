@@ -165,27 +165,46 @@ const actors = createActors(scene, markersEl, {
 });
 const scenery = createScenery(scene, renderer, initialMood);
 
-// --- Post-processing filmic color grading pipeline ---
-const renderTarget = new THREE.WebGLRenderTarget(
-  Math.max(1, innerWidth),
-  Math.max(1, innerHeight),
-  { type: THREE.HalfFloatType }
-);
-const composer = new EffectComposer(renderer, renderTarget);
-const renderPass = new RenderPass(scene, camCtrl.camera);
-const bloomPass = new UnrealBloomPass(
-  new THREE.Vector2(Math.max(1, Math.floor(innerWidth / 2)), Math.max(1, Math.floor(innerHeight / 2))),
-  initialMood.bloomStrength,
-  initialMood.bloomRadius,
-  initialMood.bloomThreshold
-);
-const outputPass = new OutputPass();
-const gradePass = new ShaderPass(ColorGradeShader);
+// --- Post-processing filmic color grading pipeline (lazy & safe fallback for all phones!) ---
+let composer = null;
+let bloomPass = null;
+let gradePass = null;
+let postProcessingFailed = false;
 
-composer.addPass(renderPass);
-composer.addPass(bloomPass);
-composer.addPass(outputPass);
-composer.addPass(gradePass);
+function ensureComposer() {
+  if (composer || postProcessingFailed) return composer;
+  try {
+    const renderTarget = new THREE.WebGLRenderTarget(
+      Math.max(1, innerWidth),
+      Math.max(1, innerHeight),
+      { type: THREE.HalfFloatType }
+    );
+    const c = new EffectComposer(renderer, renderTarget);
+    const rp = new RenderPass(scene, camCtrl.camera);
+    const bp = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, Math.floor(innerWidth / 2)), Math.max(1, Math.floor(innerHeight / 2))),
+      initialMood.bloomStrength,
+      initialMood.bloomRadius,
+      initialMood.bloomThreshold
+    );
+    const op = new OutputPass();
+    const gp = new ShaderPass(ColorGradeShader);
+    c.addPass(rp);
+    c.addPass(bp);
+    c.addPass(op);
+    c.addPass(gp);
+    composer = c;
+    bloomPass = bp;
+    gradePass = gp;
+    return composer;
+  } catch (_) {
+    postProcessingFailed = true;
+    composer = null;
+    bloomPass = null;
+    gradePass = null;
+    return null;
+  }
+}
 
 // --- Mood & Color Grading application ---
 function moodIcon(id) {
@@ -196,6 +215,8 @@ function syncColorGrade() {
   const m = MOODS[settings.moodId];
   const g = m.grade;
   renderer.toneMappingExposure = m.exposure * settings.exposureMul;
+  if (!bloomPass || !gradePass) return;
+
   bloomPass.enabled = highQuality && settings.bloom;
   bloomPass.strength = m.bloomStrength;
   bloomPass.threshold = m.bloomThreshold;
@@ -283,7 +304,8 @@ function applyQuality() {
   const maxDpr = qualityMode === 'high' ? 1.5 : qualityMode === 'balanced' ? 1.2 : 1.0;
   const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
   renderer.setPixelRatio(dpr);
-  composer.setPixelRatio(dpr);
+  if (highQuality) ensureComposer();
+  if (composer) composer.setPixelRatio(dpr);
 
   const mapSize = qualityMode === 'cool' ? 512 : 1024;
   if (sunLight.shadow.mapSize.x !== mapSize) {
@@ -304,9 +326,11 @@ function handleResize() {
   const w = innerWidth;
   const h = Math.max(1, innerHeight);
   renderer.setSize(w, h, false);
-  composer.setSize(w, h);
-  // Half-res bloom cuts GPU fill rate by 4x with identical soft glow
-  bloomPass.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
+  if (composer) composer.setSize(w, h);
+  if (bloomPass) {
+    // Half-res bloom cuts GPU fill rate by 4x with identical soft glow
+    bloomPass.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
+  }
   camCtrl.resize(w, h);
 }
 addEventListener('resize', handleResize);
@@ -380,13 +404,23 @@ const input = createInput({
   }
 });
 
-// --- Wi-Fi multiplayer with graceful offline fallback ---
+// --- Wi-Fi multiplayer with auto-reconnect & graceful offline fallback ---
+function broadcastStateNow() {
+  if (!localMode && net.isHost && S.phase !== 'menu') {
+    net.send({ type: 'state', S, paused });
+  }
+}
+
 const net = createNet({
+  onStatus: status => {
+    if (status === 'reconnecting') showToast('Reconnecting to server...', 2000);
+    else if (status === 'connected' && !localMode) showToast('Connected!', 900);
+  },
   onClose: () => {
     if (localMode) return;
     localMode = true;
     resetMatch();
-    openOfflineMenu('Playing offline (no Wi-Fi server detected).');
+    openOfflineMenu('Playing offline (no server connection).');
   },
   onLobby: L => {
     if (localMode) return;
@@ -563,12 +597,14 @@ function beginRound() {
       <button id="go" type="button" class="primary">Run!</button>
     </div>
   `);
+  broadcastStateNow();
   $('go').onclick = () => {
     audio.whistle(false);
     S.phase = 'run';
     hideModal();
     input.clearAll();
     input.syncTouchUI(localView());
+    broadcastStateNow();
   };
 }
 
@@ -793,6 +829,13 @@ $('btn-settings-reset').onclick = () => {
   showToast('Defaults restored', 1200);
 };
 $('btn-settings-close').onclick = closeSettings;
+const skipRotateBtn = $('btn-skip-rotate');
+if (skipRotateBtn) {
+  skipRotateBtn.onclick = () => {
+    const rl = $('rotate-lock');
+    if (rl) rl.style.setProperty('display', 'none', 'important');
+  };
+}
 
 // --- Main loop (pauses when tab/app is hidden & caps Cool mobile mode at ~33 FPS to stop overheating!) ---
 requestAnimationFrame(function frame(now) {
@@ -839,9 +882,15 @@ requestAnimationFrame(function frame(now) {
   // Skip shadow map re-renders when paused
   renderer.shadowMap.autoUpdate = !paused;
 
-  if (qualityMode === 'high') {
+  if (qualityMode === 'high' && composer && gradePass) {
     gradePass.uniforms.uTime.value = simTime;
-    composer.render();
+    try {
+      composer.render();
+    } catch (_) {
+      postProcessingFailed = true;
+      composer = null;
+      renderer.render(scene, camCtrl.camera);
+    }
   } else {
     renderer.render(scene, camCtrl.camera);
   }
