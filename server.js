@@ -58,8 +58,9 @@ new WebSocketServer({ server }).on('connection', ws => {
       if (isHost) clients.forEach(c => c !== ws && send(c, m));
     } else if (m.type === 'move' || m.type === 'jump') {
       send(clients.get(lobby.host), { ...m, from: id });
-    } else if (m.type === 'playing' && isHost) {
-      lobby.playing = !!m.on; share();
+    } else if (m.type === 'playing') {
+      // ONLY the Main Host can start or stop the match
+      if (isHost) { lobby.playing = !!m.on; share(); }
     } else if (m.type === 'name') {
       lobby.names[id] = String(m.name || '').replace(/[<>&"']/g, '').trim().slice(0, 12) || 'Player ' + id;
       share();
@@ -75,14 +76,12 @@ new WebSocketServer({ server }).on('connection', ws => {
           lobby.seats[key] = me;
         }
       } else if (m.type === 'gorla' && valid) {
-        const onTeam = Object.entries(lobby.seats).some(([s, c]) => s[0] == t && c.startsWith(id + ':'));
-        if (onTeam || isHost) {
-          lobby.gor[t] = i;
-          // Rotate to a new dress every time a Gorla is picked, always distinct from the other team
-          let nextDress = ((lobby.gorDress[t] ?? 0) + 1) % GORLA_DRESS_COUNT;
-          if (nextDress === lobby.gorDress[1 - t]) nextDress = (nextDress + 1) % GORLA_DRESS_COUNT;
-          lobby.gorDress[t] = nextDress;
-        }
+        // Any connected player (not only the Main Host) can select a player as Gorla!
+        lobby.gor[t] = i;
+        // Rotate to a new dress every time a Gorla is picked, always distinct from the other team
+        let nextDress = ((lobby.gorDress[t] ?? 0) + 1) % GORLA_DRESS_COUNT;
+        if (nextDress === lobby.gorDress[1 - t]) nextDress = (nextDress + 1) % GORLA_DRESS_COUNT;
+        lobby.gorDress[t] = nextDress;
       } else if (m.type === 'size' && isHost && (m.n === 5 || m.n === 6)) {
         lobby.n = m.n;
         for (const s in lobby.seats) if (+s.split('-')[1] >= m.n) delete lobby.seats[s];

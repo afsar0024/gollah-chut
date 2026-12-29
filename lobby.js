@@ -20,8 +20,13 @@ const escapeHtml = s => String(s).replace(/[&<>"']/g, ch => (
 
 export function renderLobby(card, net, show, { moodId = 'dusk', onMood, onLocalMode, onOpenSettings } = {}) {
   const L = net.lobby;
+  const hostName = escapeHtml(L.names[L.host] || 'Host');
   const mine = c => c?.startsWith(net.id + ':');
-  const label = c => escapeHtml(L.names[c.split(':')[0]] || 'Player') + (c.endsWith(':1') ? ' (2)' : '');
+  const label = c => {
+    const devId = c.split(':')[0];
+    const crown = devId === L.host ? '👑 ' : '';
+    return crown + escapeHtml(L.names[devId] || 'Player') + (c.endsWith(':1') ? ' (2)' : '');
+  };
   const typingEl = document.activeElement?.id === 'nm' ? document.activeElement : null;
   const typingVal = typingEl ? typingEl.value : null;
 
@@ -44,7 +49,9 @@ export function renderLobby(card, net, show, { moodId = 'dusk', onMood, onLocalM
 
   show(`
     <h1>গোল্লাছুট Gollachut 3D</h1>
-    <p class="sub">Pick a seat to play, tap ☆ to select your Gorla (every pick changes the Gorla's dress so you can spot them easily).</p>
+    <p class="sub">${net.isHost
+      ? `<b>👑 You are the Main Host.</b> Only you can start the match. Players can pick any seat & tap ☆ to select Gorla.`
+      : `Main Host: <b>👑 ${hostName}</b>. Pick your seat & tap ☆ to choose the Gorla (changes dress). Only the Main Host can start.`}</p>
     <div class="row">
       <label>Your name <input id="nm" maxlength="12"></label>
       <label>Team size <select id="sz" ${net.isHost ? '' : 'disabled'}><option>5</option><option>6</option></select></label>
@@ -52,9 +59,9 @@ export function renderLobby(card, net, show, { moodId = 'dusk', onMood, onLocalM
     </div>
     <div class="row" aria-label="Lighting mood">${moodChips}</div>
     <div class="seats">${TEAMS.map((tm, t) => team(t, tm)).join('')}</div>
-    <p class="sub">${Object.keys(L.names).length} device(s) connected · Live dusk village shading</p>
+    <p class="sub">${Object.keys(L.names).length} device(s) connected · Server: <b>${escapeHtml((net.url || '').replace(/^wss?:\/\//, ''))}</b></p>
     <div class="btn-row">
-      ${net.isHost ? '<button id="go" type="button" class="primary">Start match</button>' : '<span class="sub" style="margin:6px">Waiting for the host to start...</span>'}
+      ${net.isHost ? '<button id="go" type="button" class="primary">👑 Start match</button>' : `<span class="sub" style="margin:6px">Waiting for <b>👑 ${hostName}</b> to start...</span>`}
       <button id="btn-lobby-local" type="button" class="secondary">Solo / Local 2P</button>
       <button id="btn-lobby-settings" type="button" class="secondary">⚙ Look & Controls</button>
     </div>
