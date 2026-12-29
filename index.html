@@ -6,7 +6,7 @@
 <meta name="screen-orientation" content="landscape">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Gollachut 3D (গোল্লাছুট) — Dusk village</title>
+<title>Gollachut 3D (গোল্লাছুট) — Dusk Village</title>
 <link rel="stylesheet" href="./style.css">
 <script type="importmap">
 {
@@ -24,6 +24,9 @@
   <!-- Screen-space floating player markers (Gorla / You / Safety countdown) -->
   <div id="markers" aria-hidden="true"></div>
 
+  <!-- Live toast feedback (mood changes, sound toggle, tags) -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
   <!-- Top HUD bar (visible during match) -->
   <header id="hud" class="hidden">
     <div class="team-hud red" id="hud-red">
@@ -33,15 +36,21 @@
         <span class="dist" id="dist-0">3.0 / 40 m</span>
       </div>
       <div class="bar"><div class="fill red" id="bar-0"></div></div>
+      <div class="team-stats" id="stats-0">Tags: 0 · Best jump: —</div>
     </div>
 
     <div class="center-hud">
-      <div class="round-pill" id="round-info">Round 1</div>
-      <div class="timer-pill" id="timer-info">30s</div>
+      <div class="hud-pills">
+        <div class="round-pill" id="round-info">Round 1</div>
+        <div class="timer-pill" id="timer-info">30s</div>
+      </div>
       <div class="toolbar">
-        <button id="btn-settings" type="button" class="chip" title="Controls settings">⚙ Controls</button>
+        <button id="btn-mood" type="button" class="chip" title="Cycle lighting & color grade (C)">🌇 Dusk</button>
+        <button id="btn-sound" type="button" class="chip" title="Toggle sound (M)">🔊</button>
+        <button id="btn-settings" type="button" class="chip" title="Controls & color settings">⚙ Settings</button>
         <button id="btn-quality" type="button" class="chip" title="Toggle graphics quality">Quality: High</button>
-        <button id="btn-pause" type="button" class="chip">Pause</button>
+        <button id="btn-fullscreen" type="button" class="chip" title="Fullscreen (F)">⛶</button>
+        <button id="btn-pause" type="button" class="chip" title="Pause (P)">Pause</button>
         <button id="btn-restart" type="button" class="chip">Restart</button>
       </div>
     </div>
@@ -53,8 +62,19 @@
         <span class="dot blue"></span>
       </div>
       <div class="bar"><div class="fill blue" id="bar-1"></div></div>
+      <div class="team-stats" id="stats-1">Best jump: — · Tags: 0</div>
     </div>
   </header>
+
+  <!-- Subtle desktop key-hint footer during run -->
+  <div id="key-hints" class="key-hints hidden" aria-hidden="true">
+    <span><b class="kbd">WASD</b> / <b class="kbd">Arrows</b> Move</span>
+    <span><b class="kbd">Space</b> / <b class="kbd">Enter</b> Jump</span>
+    <span><b class="kbd">C</b> Mood</span>
+    <span><b class="kbd">M</b> Sound</span>
+    <span><b class="kbd">P</b> Pause</span>
+    <span><b class="kbd">F</b> Fullscreen</span>
+  </div>
 
   <!-- Long-jump power HUD -->
   <section id="jump-hud" class="hidden" aria-live="polite">
@@ -68,7 +88,7 @@
     <div class="jump-hint" id="jump-hint">Press Space / Enter or tap JUMP near the gold peak</div>
   </section>
 
-  <!-- Touch controls (shown on touch devices during run/jump; floating joysticks follow the thumb) -->
+  <!-- Touch controls (shown on touch devices during run/jump) -->
   <div id="touch-ui" class="hidden" aria-hidden="false">
     <div class="touch-pad" id="touch-pad-p1" data-player="0">
       <div class="joy-float idle" id="joy-p1">
@@ -89,35 +109,79 @@
     <button id="btn-touch-jump" type="button" class="touch-jump hidden">JUMP</button>
   </div>
 
-  <!-- Control settings overlay -->
+  <!-- Controls & Color Grading settings overlay -->
   <div id="settings-overlay" class="overlay hidden">
-    <div class="card compact">
-      <h2>Control Settings</h2>
-      <p class="sub">Adjust movement feel, turning, and camera glide.</p>
-      <div class="slider-group">
-        <label class="slider-row" for="opt-joy-sens">
-          <span>Joystick sensitivity</span>
-          <strong id="val-joy-sens">1.00×</strong>
-        </label>
-        <input id="opt-joy-sens" type="range" min="0.5" max="2.0" step="0.05" value="1.0">
+    <div class="card settings-card">
+      <h2>Settings & Color Grading</h2>
+      <p class="sub">Tune cinematic look, lighting mood, audio, and movement feel.</p>
+
+      <div class="settings-grid">
+        <div class="settings-section">
+          <h3>Color Grading & Lighting</h3>
+          <div class="mood-pills" id="mood-pills"></div>
+          <div class="slider-group">
+            <label class="slider-row" for="opt-exposure">
+              <span>Exposure</span>
+              <strong id="val-exposure">1.00×</strong>
+            </label>
+            <input id="opt-exposure" type="range" min="0.7" max="1.45" step="0.02" value="1.0">
+          </div>
+          <div class="slider-group">
+            <label class="slider-row" for="opt-saturation">
+              <span>Color richness</span>
+              <strong id="val-saturation">1.00×</strong>
+            </label>
+            <input id="opt-saturation" type="range" min="0.6" max="1.5" step="0.02" value="1.0">
+          </div>
+          <div class="slider-group">
+            <label class="slider-row" for="opt-vignette">
+              <span>Lens vignette</span>
+              <strong id="val-vignette">100%</strong>
+            </label>
+            <input id="opt-vignette" type="range" min="0" max="1.6" step="0.05" value="1.0">
+          </div>
+          <div class="toggle-row">
+            <label><input type="checkbox" id="opt-bloom" checked> Cinematic bloom</label>
+            <label><input type="checkbox" id="opt-grain" checked> Film grain</label>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <h3>Controls & Audio</h3>
+          <div class="slider-group">
+            <label class="slider-row" for="opt-joy-sens">
+              <span>Joystick sensitivity</span>
+              <strong id="val-joy-sens">1.00×</strong>
+            </label>
+            <input id="opt-joy-sens" type="range" min="0.5" max="2.0" step="0.05" value="1.0">
+          </div>
+          <div class="slider-group">
+            <label class="slider-row" for="opt-turn-speed">
+              <span>Turning speed</span>
+              <strong id="val-turn-speed">12 rad/s</strong>
+            </label>
+            <input id="opt-turn-speed" type="range" min="4" max="24" step="1" value="12">
+          </div>
+          <div class="slider-group">
+            <label class="slider-row" for="opt-cam-smooth">
+              <span>Camera smoothness</span>
+              <strong id="val-cam-smooth">6 / 10</strong>
+            </label>
+            <input id="opt-cam-smooth" type="range" min="1" max="10" step="1" value="6">
+            <div class="slider-hints"><span>Snappy</span><span>Very smooth</span></div>
+          </div>
+          <div class="slider-group">
+            <label class="slider-row" for="opt-volume">
+              <span>Sound volume</span>
+              <strong id="val-volume">70%</strong>
+            </label>
+            <input id="opt-volume" type="range" min="0" max="1" step="0.05" value="0.7">
+          </div>
+        </div>
       </div>
-      <div class="slider-group">
-        <label class="slider-row" for="opt-turn-speed">
-          <span>Turning speed</span>
-          <strong id="val-turn-speed">12 rad/s</strong>
-        </label>
-        <input id="opt-turn-speed" type="range" min="4" max="24" step="1" value="12">
-      </div>
-      <div class="slider-group">
-        <label class="slider-row" for="opt-cam-smooth">
-          <span>Camera smoothness</span>
-          <strong id="val-cam-smooth">6 / 10</strong>
-        </label>
-        <input id="opt-cam-smooth" type="range" min="1" max="10" step="1" value="6">
-        <div class="slider-hints"><span>Snappy</span><span>Very smooth</span></div>
-      </div>
+
       <div class="btn-row">
-        <button id="btn-settings-reset" type="button">Reset</button>
+        <button id="btn-settings-reset" type="button">Reset Defaults</button>
         <button id="btn-settings-close" type="button" class="primary">Done</button>
       </div>
     </div>
@@ -129,9 +193,9 @@
       <h2>Paused</h2>
       <p class="sub">Game timer and players are frozen.</p>
       <div class="btn-row">
-        <button id="btn-pause-settings" type="button">Controls</button>
+        <button id="btn-pause-settings" type="button">Settings</button>
         <button id="btn-resume" type="button" class="primary">Resume</button>
-        <button id="btn-pause-restart" type="button">Restart</button>
+        <button id="btn-pause-restart" type="button">Menu</button>
       </div>
     </div>
   </div>
@@ -154,6 +218,6 @@
     <p class="bn">অনুগ্রহ করে ফোনটি আড়াআড়িভাবে (Landscape) ঘোরান।</p>
   </div>
 
-  <script type="module" src="./main.js"></script>
+  <script type="module" src="./src/main.js"></script>
 </body>
 </html>

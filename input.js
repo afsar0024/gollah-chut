@@ -3,18 +3,10 @@
 
 import { RULES, clamp } from './config.js';
 
-export function createInput({ onJump, getState, getSettings }) {
+export function createInput({ onJump, onHotkey, getState, getSettings }) {
   const keys = Object.create(null);
-  // Eased keyboard vectors per human player (0..1)
-  const kbVec = [
-    { x: 0, y: 0 },
-    { x: 0, y: 0 }
-  ];
-  // Analog floating joystick vectors per human player (0..1)
-  const joyVec = [
-    { x: 0, y: 0 },
-    { x: 0, y: 0 }
-  ];
+  const kbVec = [{ x: 0, y: 0 }, { x: 0, y: 0 }];
+  const joyVec = [{ x: 0, y: 0 }, { x: 0, y: 0 }];
 
   const padEls = [
     document.getElementById('touch-pad-p1'),
@@ -36,16 +28,24 @@ export function createInput({ onJump, getState, getSettings }) {
   function clearAll() {
     for (const k of Object.keys(keys)) delete keys[k];
     for (let i = 0; i < 2; i++) {
-      kbVec[i].x = 0;
-      kbVec[i].y = 0;
-      joyVec[i].x = 0;
-      joyVec[i].y = 0;
+      kbVec[i].x = 0; kbVec[i].y = 0;
+      joyVec[i].x = 0; joyVec[i].y = 0;
       if (stickControllers[i]) stickControllers[i].reset();
     }
   }
 
   addEventListener('keydown', e => {
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
     const k = e.key.toLowerCase();
+    if (!e.repeat && onHotkey && (k === 'escape' || k === 'p' || k === 'm' || k === 'c' || k === 'f')) {
+      if (onHotkey(k)) {
+        e.preventDefault();
+        return;
+      }
+    }
+
     const S = getState();
     if (S.phase === 'run' || S.phase === 'jump') {
       if (k.startsWith('arrow') || k === ' ' || k === 'enter') e.preventDefault();
@@ -61,7 +61,7 @@ export function createInput({ onJump, getState, getSettings }) {
 
   addEventListener('blur', clearAll);
 
-  // Floating analog joysticks: appear at thumb down, follow thumb if dragged past maxR
+  // Floating analog joysticks
   padEls.forEach((pad, idx) => {
     if (!pad) return;
     const floatEl = joyEls[idx];
@@ -86,12 +86,9 @@ export function createInput({ onJump, getState, getSettings }) {
       let dy = clientY - cy;
       let dist = Math.hypot(dx, dy);
 
-      // Follow the thumb smoothly if dragged past the outer ring
       if (dist > maxR) {
         const pull = dist - maxR;
-        const nx = dx / dist;
-        const ny = dy / dist;
-        placeBase(cx + nx * pull, cy + ny * pull);
+        placeBase(cx + (dx / dist) * pull, cy + (dy / dist) * pull);
         dx = clientX - cx;
         dy = clientY - cy;
         dist = Math.hypot(dx, dy);
@@ -102,7 +99,6 @@ export function createInput({ onJump, getState, getSettings }) {
       const ky = dist > 0.001 ? (dy / dist) * clampedDist : 0;
       if (stickEl) stickEl.style.transform = `translate(${kx}px, ${ky}px)`;
 
-      // Analog magnitude with small dead zone & user sensitivity slider
       const rawMag = clampedDist / maxR;
       const dead = RULES.JOY_DEAD_ZONE;
       if (rawMag <= dead) {
@@ -110,9 +106,7 @@ export function createInput({ onJump, getState, getSettings }) {
         joyVec[idx].y = 0;
       } else {
         const sens = getSettings ? getSettings().joySensitivity : 1.0;
-        const remapped = (rawMag - dead) / (1 - dead);
-        // Smooth gentle walk on small drag, full sprint on full drag, clamped <= 1
-        const mag = clamp(remapped * sens, 0, 1);
+        const mag = clamp(((rawMag - dead) / (1 - dead)) * sens, 0, 1);
         joyVec[idx].x = (dx / dist) * mag;
         joyVec[idx].y = (dy / dist) * mag;
       }
@@ -133,7 +127,7 @@ export function createInput({ onJump, getState, getSettings }) {
     stickControllers[idx] = { reset };
 
     pad.addEventListener('pointerdown', e => {
-      if (activeId !== null) return; // ignore extra finger on same pad
+      if (activeId !== null) return;
       e.preventDefault();
       activeId = e.pointerId;
       try { pad.setPointerCapture(e.pointerId); } catch (_) {}
@@ -148,36 +142,28 @@ export function createInput({ onJump, getState, getSettings }) {
       applyThumb(e.clientX, e.clientY);
     }, { passive: false });
 
-    const endHandler = e => {
-      if (e.pointerId === activeId) reset();
-    };
+    const endHandler = e => { if (e.pointerId === activeId) reset(); };
     pad.addEventListener('pointerup', endHandler);
     pad.addEventListener('pointercancel', endHandler);
   });
 
-  // Independent multi-touch JUMP button (does not interfere with joystick pointerId)
+  // Independent multi-touch JUMP button (fixed: uses active local jumper index safely)
   if (jumpBtn) {
     jumpBtn.addEventListener('pointerdown', e => {
       e.preventDefault();
       e.stopPropagation();
       const S = getState();
-      const attHuman = S.att === S.p1 ? 0 : S.two ? 1 : -1;
-      onJump(attHuman >= 0 ? attHuman : 0);
+      onJump(S.localJumperSlot ?? 0);
     }, { passive: false });
   }
 
-  // Ease keyboard input in (~0.15 s) and out (~0.10 s) at any frame rate
   function step(dt) {
     for (let h = 0; h < 2; h++) {
       const k = h ? ['arrowleft', 'arrowright', 'arrowup', 'arrowdown'] : ['a', 'd', 'w', 's'];
       let tx = (keys[k[1]] ? 1 : 0) - (keys[k[0]] ? 1 : 0);
       let ty = (keys[k[3]] ? 1 : 0) - (keys[k[2]] ? 1 : 0);
       const tLen = Math.hypot(tx, ty);
-      // Normalize diagonal so diagonal is never faster than straight
-      if (tLen > 1) {
-        tx /= tLen;
-        ty /= tLen;
-      }
+      if (tLen > 1) { tx /= tLen; ty /= tLen; }
 
       const cur = kbVec[h];
       const moving = tLen > 0.001;
@@ -185,20 +171,14 @@ export function createInput({ onJump, getState, getSettings }) {
       const alpha = 1 - Math.exp(-dt / tau);
       cur.x += (tx - cur.x) * alpha;
       cur.y += (ty - cur.y) * alpha;
-      if (!moving && Math.hypot(cur.x, cur.y) < 0.01) {
-        cur.x = 0;
-        cur.y = 0;
-      }
+      if (!moving && Math.hypot(cur.x, cur.y) < 0.01) { cur.x = 0; cur.y = 0; }
     }
   }
 
-  // Returns analog vector [x, y] with magnitude in [0, 1] (no forced unit normalization!)
   function getMove(h) {
     const jv = joyVec[h];
     const jMag = jv ? Math.hypot(jv.x, jv.y) : 0;
-    if (jMag > 0.001) {
-      return jMag > 1 ? [jv.x / jMag, jv.y / jMag] : [jv.x, jv.y];
-    }
+    if (jMag > 0.001) return jMag > 1 ? [jv.x / jMag, jv.y / jMag] : [jv.x, jv.y];
     const kv = kbVec[h];
     const kMag = Math.hypot(kv.x, kv.y);
     if (kMag > 1) return [kv.x / kMag, kv.y / kMag];
@@ -210,10 +190,7 @@ export function createInput({ onJump, getState, getSettings }) {
     if (!ui) return;
     const active = isTouchDevice && (S.phase === 'run' || S.phase === 'jump');
     ui.classList.toggle('hidden', !active);
-    if (!active) {
-      clearAll();
-      return;
-    }
+    if (!active) { clearAll(); return; }
 
     const showRun = S.phase === 'run';
     padEls[0].classList.toggle('hidden', !showRun);

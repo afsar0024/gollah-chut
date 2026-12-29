@@ -2,10 +2,10 @@
 
 export const RULES = {
   FIELD_LEN: 40,          // x: 0..40 m
-  FIELD_WID: 14,          // y: 0..14 m (maps to 3D Z: -7..+7 m)
+  FIELD_WID: 20,          // y: 0..20 m (wider side-to-side, maps to 3D Z: -10..+10 m)
   START_GOLLA: 3,         // both teams start at 3 m
-  ROUND_TIME: 30,         // 30-second rounds
-  SAFE_STEP: 14,          // white safe line is 14 m ahead (capped at 40 m)
+  ROUND_TIME: 45,         // 45-second rounds to cross to the 40 m gold finish line
+  SAFE_STEP: 40,          // attackers must cross the 40 m gold finish line
   GOLLA_SAFE_R: 1.8,      // attackers inside 1.8 m ring are safe
   DEF_EXCLUDE_R: 2.0,     // defenders must stay 2 m from golla centre
   ATK_SPAWN_R: 1.3,       // attackers spawn around golla
@@ -52,6 +52,16 @@ export const TEAMS = [
     shorts: '#222b36',
     players: ['Tuhin', 'Shila', 'Kamal', 'Nodi', 'Ripon', 'Akash']
   }
+];
+
+// Distinct rotating Gorla captain dresses so anyone can immediately spot the Gorla
+export const GORLA_DRESSES = [
+  { id: 'royal-gold', name: 'Royal Gold', body: '#f2be26', sash: '#fff7d1', shorts: '#1d1c22', ring: '#ffe45c', band: '#fff08a' },
+  { id: 'ivory-crown', name: 'Ivory Crown', body: '#fff6de', sash: '#f09d1f', shorts: '#163d42', ring: '#ffbe4f', band: '#ffd166' },
+  { id: 'emerald-star', name: 'Emerald Star', body: '#12b87b', sash: '#ffe866', shorts: '#132436', ring: '#4fffa8', band: '#ffe866' },
+  { id: 'sunset-magenta', name: 'Sunset Magenta', body: '#d9387a', sash: '#ffe57a', shorts: '#2a162b', ring: '#ff70ad', band: '#ffe57a' },
+  { id: 'electric-cyan', name: 'Electric Cyan', body: '#16b3d4', sash: '#fff3b8', shorts: '#1a2733', ring: '#5ce8ff', band: '#fff3b8' },
+  { id: 'saffron-flame', name: 'Saffron Flame', body: '#ff7024', sash: '#fff7d4', shorts: '#2b1d14', ring: '#ffa94d', band: '#fff7d4' }
 ];
 
 export const SKINS = ['#b97e56', '#9e6642', '#c9936a', '#875538', '#ad764f', '#75472f'];

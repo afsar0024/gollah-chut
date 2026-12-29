@@ -1,10 +1,22 @@
 // Serves the game and relays messages between the host and the other players
-const http = require('http'), fs = require('fs'), path = require('path');
+const http = require('http'), fs = require('fs'), path = require('path'), os = require('os');
 const { WebSocketServer } = require('ws');
 const root = __dirname, PORT = process.env.PORT || 8000;
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.glb': 'model/gltf-binary' };
+const types = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.glb': 'model/gltf-binary',
+  '.mp3': 'audio/mpeg',
+  '.wasm': 'application/wasm'
+};
 const server = http.createServer((req, res) => {
-  let rel = req.url.split('?')[0];
+  let rel = (req.url || '/').split('?')[0];
   if (rel === '/') rel = '/index.html';
   const file = path.join(root, path.normalize(rel));
   if (!file.startsWith(root + path.sep)) return res.writeHead(403).end();
@@ -13,11 +25,14 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' }).end(data);
   });
 });
+
 const clients = new Map(); // id -> socket
-const lobby = { host: null, n: 5, gor: [0, 0], seats: {}, names: {}, playing: false };
+const GORLA_DRESS_COUNT = 6;
+const lobby = { host: null, n: 5, gor: [0, 0], gorDress: [0, 1], seats: {}, names: {}, playing: false };
 let nextId = 1;
 const send = (ws, msg) => ws && ws.readyState === 1 && ws.send(JSON.stringify(msg));
 const share = () => clients.forEach(ws => send(ws, { type: 'lobby', lobby }));
+
 new WebSocketServer({ server }).on('connection', ws => {
   const id = String(nextId++);
   clients.set(id, ws);
@@ -25,6 +40,7 @@ new WebSocketServer({ server }).on('connection', ws => {
   lobby.host = lobby.host || id;
   send(ws, { type: 'you', id });
   share();
+
   ws.on('message', data => {
     let m;
     try { m = JSON.parse(data); } catch { return; }
@@ -37,10 +53,10 @@ new WebSocketServer({ server }).on('connection', ws => {
     } else if (m.type === 'playing' && isHost) {
       lobby.playing = !!m.on; share();
     } else if (m.type === 'name') {
-      lobby.names[id] = String(m.name).replace(/[<>&"']/g, '').trim().slice(0, 12) || 'Player ' + id;
+      lobby.names[id] = String(m.name || '').replace(/[<>&"']/g, '').trim().slice(0, 12) || 'Player ' + id;
       share();
     } else if (!lobby.playing) {
-      const [t, i] = String(m.seat).split('-').map(Number);
+      const [t, i] = String(m.seat || '').split('-').map(Number);
       const valid = (t === 0 || t === 1) && Number.isInteger(i) && i >= 0 && i < lobby.n;
       const key = `${t}-${i}`;
       if (m.type === 'seat' && valid) {
@@ -52,7 +68,13 @@ new WebSocketServer({ server }).on('connection', ws => {
         }
       } else if (m.type === 'gorla' && valid) {
         const onTeam = Object.entries(lobby.seats).some(([s, c]) => s[0] == t && c.startsWith(id + ':'));
-        if (onTeam || isHost) lobby.gor[t] = i;
+        if (onTeam || isHost) {
+          lobby.gor[t] = i;
+          // Every time a Gorla is selected, automatically change their dress (avoiding other team's current dress)
+          let nextDress = ((lobby.gorDress[t] ?? 0) + 1) % GORLA_DRESS_COUNT;
+          if (nextDress === lobby.gorDress[1 - t]) nextDress = (nextDress + 1) % GORLA_DRESS_COUNT;
+          lobby.gorDress[t] = nextDress;
+        }
       } else if (m.type === 'size' && isHost && (m.n === 5 || m.n === 6)) {
         lobby.n = m.n;
         for (const s in lobby.seats) if (+s.split('-')[1] >= m.n) delete lobby.seats[s];
@@ -61,6 +83,7 @@ new WebSocketServer({ server }).on('connection', ws => {
       share();
     }
   });
+
   ws.on('close', () => {
     clients.delete(id);
     delete lobby.names[id];
@@ -71,6 +94,10 @@ new WebSocketServer({ server }).on('connection', ws => {
 });
 
 // Keeps quiet connections open
-setInterval(() => clients.forEach(ws => ws.ping()), 25000);
+setInterval(() => clients.forEach(ws => { if (ws.readyState === 1) ws.ping(); }), 25000);
 
-server.listen(PORT, '0.0.0.0', () => console.log(`Running on port ${PORT}`));
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`Gollachut 3D running on gollah-chut.onrender.com:${PORT}`);
+  const nets = Object.values(os.networkInterfaces()).flat().filter(n => n && n.family === 'IPv4' && !n.internal);
+  nets.forEach(n => console.log(`  Wi-Fi LAN: http://${n.address}:${PORT}`));
+});
