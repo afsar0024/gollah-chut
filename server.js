@@ -19,12 +19,19 @@ const server = http.createServer((req, res) => {
   let rel = (req.url || '/').split('?')[0];
   if (rel === '/health') return res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok');
   if (rel === '/') rel = '/index.html';
-  const file = path.join(root, path.normalize(rel));
-  if (!file.startsWith(root + path.sep)) return res.writeHead(403).end();
-  fs.readFile(file, (err, data) => {
-    if (err) return res.writeHead(404).end('Not found');
-    res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' }).end(data);
-  });
+  const sendFile = target => {
+    const file = path.join(root, path.normalize(target));
+    if (!file.startsWith(root + path.sep)) return res.writeHead(403).end();
+    fs.readFile(file, (err, data) => {
+      if (err) {
+        // Fallback if client JS modules were uploaded flat to the repo root instead of src/
+        if (target.startsWith('/src/')) return sendFile('/' + target.slice(5));
+        return res.writeHead(404).end('Not found');
+      }
+      res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' }).end(data);
+    });
+  };
+  sendFile(rel);
 });
 
 const clients = new Map(); // id -> socket

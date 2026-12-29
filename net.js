@@ -10,7 +10,13 @@ function resolveWsUrl() {
     const proto = override.startsWith('http://') || override.startsWith('ws://') || /^localhost|^127\.|^192\.168\./.test(clean) ? 'ws' : 'wss';
     return `${proto}://${clean}`;
   }
-  if (location.protocol === 'https:') return `wss://${location.host}`;
+  if (location.protocol === 'https:') {
+    // Static hosts like Netlify don't run WebSockets — route multiplayer straight to Render!
+    if (/\.netlify\.app$|\.github\.io$|\.pages\.dev$|\.vercel\.app$/i.test(location.hostname)) {
+      return `wss://${RENDER_SERVER}`;
+    }
+    return `wss://${location.host}`;
+  }
   if (location.protocol === 'http:') return `ws://${location.host}`;
   return `wss://${RENDER_SERVER}`;
 }
